@@ -2,7 +2,6 @@ function buildLineItems(rawItems) {
   return (rawItems || []).map(item => ({
     productName: String(item && item.productName ? item.productName : '').trim(),
     quantity: Number(item && item.quantity) || 0,
-    originalQuantity: Number(item && item.quantity) || 0,
     unit: String(item && item.unit ? item.unit : '').trim() || 'pcs',
     status: null,
     resolvedProduct: '',
@@ -44,20 +43,8 @@ function processReceiptBlob(blob) {
   resolveUnmatchedWithGemini(lineItems, productList, productAliases);
   resolveUnrecognizedItems(lineItems, productList);
 
-  lineItems.forEach(item => {
-    if (item.status === 'matched' || item.status === 'added') {
-      const multiplier = getQuantityMultiplier(item);
-      if (multiplier && multiplier > 1) {
-        item.effectiveQuantity = Math.round((Number(item.quantity) || 0) * multiplier);
-      } else {
-        item.effectiveQuantity = Number(item.quantity) || 0;
-      }
-    }
-  });
-
   updateInventoryStock(lineItems);
   learnAliases(lineItems);
-  learnQuantityRules(lineItems);
   appendScanLog(lineItems);
 
   const summary = { total: lineItems.length, matched: 0, added: 0, skipped: 0, unreviewed: 0 };

@@ -94,6 +94,6 @@ const SHEET_CONFIG = {
   },
   ALIAS: {
     NAME: 'Product Aliases',
-    HEADERS: ['Alias', 'Canonical Product', 'Multiplier']
+    HEADERS: ['Alias', 'Canonical Product']
   }
 };

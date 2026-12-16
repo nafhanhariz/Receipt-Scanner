@@ -107,9 +107,6 @@ function resolveUnrecognizedItems(items, userProductList) {
 
     const scannedName = String(item.productName || '').trim();
     const resolvedName = String(review.name || '').trim();
-    if (item.originalQuantity === undefined) {
-      item.originalQuantity = Number(item.quantity);
-    }
     if (scannedName && resolvedName &&
         normalizeProductName(scannedName) !== normalizeProductName(resolvedName)) {
       learnedAliases.push([scannedName, resolvedName]);

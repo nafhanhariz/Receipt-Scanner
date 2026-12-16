@@ -58,22 +58,15 @@ function getProductAliases({ forceRefresh = false, sheet } = {}) {
   const aliases = new Map();
 
   if (aliasSheet && aliasSheet.getLastRow() >= 2) {
-    const lastCol = aliasSheet.getLastColumn();
-    const numCols = Math.min(lastCol, 3);
-    const values = aliasSheet.getRange(2, 1, aliasSheet.getLastRow() - 1, numCols).getValues();
+    const values = aliasSheet.getRange(2, 1, aliasSheet.getLastRow() - 1, 2).getValues();
 
     for (const row of values) {
       const aliasValue = row[0];
       const canonicalValue = row[1];
-      const multiplierValue = numCols >= 3 ? row[2] : null;
       const aliasKey = normalizeProductName(aliasValue);
       const canonical = String(canonicalValue == null ? '' : canonicalValue).trim();
       if (!aliasKey || !canonical || aliases.has(aliasKey)) continue;
-      const multiplier = Number(multiplierValue);
-      aliases.set(aliasKey, {
-        canonical: canonical,
-        multiplier: Number.isFinite(multiplier) && multiplier > 1 ? multiplier : 1
-      });
+      aliases.set(aliasKey, canonical);
     }
   }
 
@@ -91,13 +84,12 @@ function appendProductAliases(aliasPairs) {
   for (const pair of aliasPairs) {
     const alias = Array.isArray(pair) ? pair[0] : pair.alias;
     const canonicalValue = Array.isArray(pair) ? pair[1] : pair.canonical;
-    const multiplier = Array.isArray(pair) && pair[2] ? pair[2] : 1;
     const aliasKey = normalizeProductName(alias);
     const canonical = String(canonicalValue == null ? '' : canonicalValue).trim();
     if (!aliasKey || !canonical || existing.has(aliasKey) || pending.has(aliasKey)) continue;
 
     pending.add(aliasKey);
-    rows.push([String(alias).trim(), canonical, multiplier > 1 ? multiplier : '']);
+    rows.push([String(alias).trim(), canonical]);
   }
 
   if (!rows.length) return 0;
@@ -109,7 +101,7 @@ function appendProductAliases(aliasPairs) {
     sheet.appendRow(SHEET_CONFIG.ALIAS.HEADERS);
   }
 
-  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
+  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 2).setValues(rows);
   aliasMemo = null;
   return rows.length;
 }
@@ -153,7 +145,9 @@ function updateInventoryStock(items) {
       continue;
     }
 
-    const quantity = Number(item.effectiveQuantity !== undefined ? item.effectiveQuantity : item.quantity) || 0;
+    // Quantity conversion is being rebuilt per docs/requirements/quantity-and-unit-handling.md.
+    // For now, apply the extracted receipt quantity directly (no multiplier/conversion).
+    const quantity = Number(item.quantity) || 0;
     additionsByIndex.set(index, (additionsByIndex.get(index) || 0) + quantity);
   }
 
@@ -168,66 +162,6 @@ function updateInventoryStock(items) {
   });
 
   sheet.getRange(2, SHEET_CONFIG.INVENTORY.QTY_COL, lastRow - 1, 1).setValues(qtyValues);
-}
-
-function getQuantityMultiplier(item) {
-  const aliasMap = getProductAliases();
-  const scannedKey = normalizeProductName(item.productName);
-  const aliasEntry = aliasMap.get(scannedKey);
-  if (aliasEntry && typeof aliasEntry === 'object' && aliasEntry.multiplier && aliasEntry.multiplier > 1) {
-    return aliasEntry.multiplier;
-  }
-  // Also check by resolved product
-  if (item.resolvedProduct) {
-    const resolvedKey = normalizeProductName(item.resolvedProduct);
-    const resolvedEntry = aliasMap.get(resolvedKey);
-    if (resolvedEntry && typeof resolvedEntry === 'object' && resolvedEntry.multiplier && resolvedEntry.multiplier > 1) {
-      return resolvedEntry.multiplier;
-    }
-  }
-  return 1;
-}
-
-function learnQuantityRules(items) {
-  const seen = new Set();
-  for (const item of items) {
-    if (item.status !== 'matched' && item.status !== 'added') continue;
-    if (!item.reviewed) continue;
-    if (item.quantityLearned) continue;
-    
-    const originalQty = Number(item.originalQuantity);
-    const currentQty = Number(item.quantity);
-    if (!Number.isFinite(originalQty) || !Number.isFinite(currentQty)) continue;
-    if (originalQty <= 0 || currentQty <= 0) continue;
-    if (originalQty === currentQty) continue;
-    
-    const ratio = currentQty / originalQty;
-    if (ratio < 1.5) continue;
-    if (Math.abs(ratio - Math.round(ratio)) > 0.01) continue;
-    const multiplier = Math.round(ratio);
-    if (multiplier > 50) continue;
-    
-    const scanned = String(item.productName || '').trim();
-    const canonical = String(item.resolvedProduct || scanned).trim();
-    if (!scanned) continue;
-    
-    const scannedKey = normalizeProductName(scanned);
-    const aliasMap = getProductAliases();
-    if (aliasMap.has(scannedKey)) {
-      const existing = aliasMap.get(scannedKey);
-      if (existing && typeof existing === 'object' && existing.multiplier && existing.multiplier > 1) {
-        item.quantityLearned = true;
-        continue;
-      }
-    }
-    
-    const ruleKey = scannedKey + '|' + multiplier;
-    if (seen.has(ruleKey)) continue;
-    seen.add(ruleKey);
-    
-    appendProductAliases([[scanned, canonical, multiplier]]);
-    item.quantityLearned = true;
-  }
 }
 
 function learnAliases(items) {
