@@ -1,0 +1,7 @@
+# Keep the Apps Script project to the runtime files in the repository root.
+# clasp applies these patterns with multimatch/micromatch, not gitignore:
+# "**/**" ignores everything, then "!" re-includes the listed paths.
+**/**
+!appsscript.json
+!*.js
+!*.html

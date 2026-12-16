@@ -54,7 +54,20 @@ function extractReceiptItems(blob) {
   const payload = {
     contents: [{
       parts: [
-        { text: 'Extract each product purchased from this receipt image. Only extract product quantity - ignore prices, totals, codes, or dates.' },
+        {
+          text:
+            'Extract every product purchased on this receipt image.\n' +
+            'For each item return:\n' +
+            '- productName: product name exactly as printed.\n' +
+            '- quantityText: the quantity exactly as printed in the quantity column.\n' +
+            '- quantity: the numeric quantity taken from the quantity column only. ' +
+            'Never derive it from packaging text such as "12 x 10 g". ' +
+            'Use null when the quantity cannot be read unambiguously.\n' +
+            '- unit: the unit only when it is explicitly printed in the quantity column. ' +
+            'Use null when no unit is printed; never default to pcs.\n' +
+            '- descriptionText: the product description as printed.\n' +
+            'Ignore prices, totals, codes, dates, and payment lines.'
+        },
         {
           inlineData: {
             mimeType: blob.getContentType(),
@@ -78,16 +91,26 @@ function extractReceiptItems(blob) {
                   type: 'STRING',
                   description: 'Product name exactly as printed on the receipt.'
                 },
+                quantityText: {
+                  type: 'STRING',
+                  description: 'Quantity notation exactly as printed in the quantity column.'
+                },
                 quantity: {
-                  type: 'INTEGER',
-                  description: 'Numeric quantity of the product purchased.'
+                  type: 'NUMBER',
+                  nullable: true,
+                  description: 'Numeric quantity from the quantity column only. Null when it cannot be read unambiguously.'
                 },
                 unit: {
                   type: 'STRING',
-                  description: "Unit as observed on the receipt (e.g. 'pcs','krt','dus','pack','renceng','kg'). Use 'pcs' only when no unit is printed."
+                  nullable: true,
+                  description: 'Unit explicitly printed in the quantity column, or null when no unit is printed.'
+                },
+                descriptionText: {
+                  type: 'STRING',
+                  description: 'Product description exactly as printed.'
                 }
               },
-              required: ['productName', 'quantity', 'unit']
+              required: ['productName', 'quantityText', 'quantity', 'unit', 'descriptionText']
             }
           }
         },
@@ -97,8 +120,29 @@ function extractReceiptItems(blob) {
   };
 
   const parsed = requestGeminiJson(payload);
-  return (Array.isArray(parsed.items) ? parsed.items : [])
-    .filter(item => item && typeof item === 'object' && item.productName);
+
+  if (!parsed || !Array.isArray(parsed.items)) {
+    throw new Error('Gemini extraction failed: the response did not contain an items array.');
+  }
+
+  return parsed.items.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new Error(`Gemini extraction failed: item ${index + 1} is not an object.`);
+    }
+
+    const productName = String(item.productName == null ? '' : item.productName).trim();
+    if (!productName) {
+      throw new Error(`Gemini extraction failed: item ${index + 1} has no product name.`);
+    }
+
+    return {
+      productName: productName,
+      quantityText: String(item.quantityText == null ? '' : item.quantityText).trim(),
+      quantity: item.quantity === undefined ? null : item.quantity,
+      unit: item.unit == null ? null : String(item.unit).trim(),
+      descriptionText: String(item.descriptionText == null ? '' : item.descriptionText).trim()
+    };
+  });
 }
 
 function resolveUnmatchedWithGemini(items, userProductList, productAliases) {

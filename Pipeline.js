@@ -1,13 +1,24 @@
 function buildLineItems(rawItems) {
   return (rawItems || []).map(item => ({
     productName: String(item && item.productName ? item.productName : '').trim(),
-    quantity: Number(item && item.quantity) || 0,
-    unit: String(item && item.unit ? item.unit : '').trim() || 'pcs',
+    // Preserve the receipt evidence for validation, logging and audit.
+    quantity: parseQuantityValue(item && item.quantity),
+    quantityText: String(item && item.quantityText != null ? item.quantityText : '').trim(),
+    unit: String(item && item.unit != null ? item.unit : '').trim(),
+    descriptionText: String(item && item.descriptionText != null ? item.descriptionText : '').trim(),
     status: null,
     resolvedProduct: '',
     confidence: 0,
     suggestions: [],
-    reviewed: false
+    reviewed: false,
+    // Filled in by applyQuantityInterpretation().
+    observedUnit: '',
+    inventoryUnit: '',
+    purchasingUnit: '',
+    effectiveQuantity: null,
+    appliedConversionFactor: null,
+    quantityStatus: '',
+    quantityReason: ''
   }));
 }
 
@@ -39,17 +50,35 @@ function processReceiptBlob(blob) {
   const productList = getUserProductList();
   const productAliases = getProductAliases();
 
+  ensureInventoryConfigColumns();
+
   matchLineItems(lineItems, productList, productAliases);
   resolveUnmatchedWithGemini(lineItems, productList, productAliases);
   resolveUnrecognizedItems(lineItems, productList);
+
+  // Configuration lookup + deterministic interpretation happens after products
+  // are resolved (including user-reviewed/added products) and before stock.
+  const configMap = getProductConfigMap();
+  applyQuantityInterpretation(lineItems, configMap);
+  flagQuantityIssues(lineItems);
 
   updateInventoryStock(lineItems);
   learnAliases(lineItems);
   appendScanLog(lineItems);
 
-  const summary = { total: lineItems.length, matched: 0, added: 0, skipped: 0, unreviewed: 0 };
+  const summary = {
+    total: lineItems.length,
+    matched: 0,
+    added: 0,
+    skipped: 0,
+    unreviewed: 0,
+    quantityIssues: 0,
+    rejectedQuantity: 0
+  };
   lineItems.forEach(item => {
     if (summary[item.status] !== undefined) summary[item.status]++;
+    if (item.quantityStatus === QUANTITY_STATUS.NEEDS_REVIEW) summary.quantityIssues++;
+    if (item.quantityStatus === QUANTITY_STATUS.REJECTED) summary.rejectedQuantity++;
   });
   return summary;
 }

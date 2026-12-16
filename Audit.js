@@ -18,8 +18,12 @@ function promptForItemReview(ui, entry) {
   const item = entry;
   const suggestions = Array.isArray(entry.suggestions) ? entry.suggestions : [];
 
+  const quantityLabel = item.quantity == null
+    ? (item.quantityText || 'unreadable')
+    : item.quantity;
+
   let message =
-    `Scanned -> name: "${item.productName}", qty: ${item.quantity}, unit: "${item.unit}"`;
+    `Scanned -> name: "${item.productName}", qty: ${quantityLabel}, unit: "${item.unit}"`;
 
   if (suggestions.length) {
     message += '\n\nPossible matches:';
@@ -44,10 +48,28 @@ function promptForItemReview(ui, entry) {
     if (/^\d+$/.test(rawInput)) {
       const index = Number(rawInput) - 1;
       if (index >= 0 && index < suggestions.length) {
+        const name = String(suggestions[index].product).trim();
+        let quantity = parseQuantityValue(item.quantity);
+
+        // A missing quantity must be resolved by the user, never guessed.
+        if (!(quantity > 0)) {
+          const quantityResponse = ui.prompt(
+            'Quantity needed',
+            `Enter the quantity purchased for "${name}":`,
+            ui.ButtonSet.OK_CANCEL
+          );
+          if (quantityResponse.getSelectedButton() !== ui.Button.OK) return { skip: true };
+          quantity = parseQuantityValue(quantityResponse.getResponseText());
+          if (!(quantity > 0)) {
+            ui.alert('Quantity must be a positive number. Try again.');
+            continue;
+          }
+        }
+
         return {
           skip: false,
-          name: String(suggestions[index].product).trim(),
-          quantity: Number(item.quantity),
+          name: name,
+          quantity: quantity,
           unit: String(item.unit).trim() || 'pcs'
         };
       }
@@ -57,7 +79,7 @@ function promptForItemReview(ui, entry) {
 
     const edits = parseReviewEdits(rawInput);
     const name = String(edits.name !== undefined ? edits.name : item.productName).trim();
-    const quantity = Number(edits.qty !== undefined ? edits.qty : item.quantity);
+    const quantity = parseQuantityValue(edits.qty !== undefined ? edits.qty : item.quantity);
     const unit = String(edits.unit !== undefined ? edits.unit : item.unit).trim() || 'pcs';
 
     if (!name) {
@@ -122,7 +144,9 @@ function resolveUnrecognizedItems(items, userProductList) {
       continue;
     }
 
-    rowsToAppend.push([review.name, review.quantity, review.unit]);
+    // Start the new product at zero stock: the reviewed quantity is the amount
+    // purchased and is added once by updateInventoryStock().
+    rowsToAppend.push([review.name, 0, review.unit]);
     item.resolvedProduct = review.name;
     item.quantity = review.quantity;
     item.unit = review.unit;
