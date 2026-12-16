@@ -123,7 +123,17 @@
         // Call backend Google Apps Script function
         google.script.run
           .withSuccessHandler(function(response) {
-            status.innerText = '✅ Success!';
+            const parts = [];
+            if (response && typeof response.total === 'number') {
+              parts.push((response.matched || 0) + '/' + response.total + ' matched');
+              if (response.added) parts.push(response.added + ' added');
+              if (response.skipped) parts.push(response.skipped + ' skipped');
+              if (response.quantityIssues) parts.push(response.quantityIssues + ' need review');
+              if (response.rejectedQuantity) parts.push(response.rejectedQuantity + ' rejected');
+            }
+            const hasIssues = response && (response.quantityIssues || response.rejectedQuantity);
+            const icon = hasIssues ? '⚠️ ' : '✅ ';
+            status.innerText = parts.length ? icon + parts.join(' • ') : '✅ Success!';
             btn.disabled = false;
             // Reset input and preview
             document.getElementById('preview').style.display = 'none';

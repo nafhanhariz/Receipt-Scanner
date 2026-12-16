@@ -1,0 +1,6 @@
+# Keep the Apps Script project to the runtime files in the repository root.
+# Tests and docs are for local development only.
+**/**
+!appsscript.json
+!/*.js
+!/*.html

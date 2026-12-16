@@ -7,10 +7,66 @@ function getInventorySheet() {
   if (!sheet) {
     throw new Error(
       `Sheet "${SHEET_CONFIG.INVENTORY.NAME}" not found. ` +
-      'Create it with headers: Product | Quantity | Unit.'
+      'Create it with headers: Product | Quantity | Unit | Purchasing Unit | Conversion Factor.'
     );
   }
   return sheet;
+}
+
+// Adds the purchasing-unit configuration columns to existing sheets without
+// touching product names, stock quantities, or inventory units.
+function ensureInventoryConfigColumns() {
+  const sheet = getInventorySheet();
+  const headers = SHEET_CONFIG.INVENTORY.HEADERS;
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return;
+  }
+
+  const startCol = SHEET_CONFIG.INVENTORY.PURCHASING_UNIT_COL;
+  const configHeaders = headers.slice(startCol - 1);
+  const existing = sheet.getRange(1, startCol, 1, configHeaders.length).getValues()[0];
+
+  configHeaders.forEach((header, index) => {
+    const current = String(existing[index] == null ? '' : existing[index]).trim();
+    if (!current) sheet.getRange(1, startCol + index).setValue(header);
+  });
+}
+
+// Reads the per-product unit configuration from Inventory Master.
+function getProductConfigMap() {
+  const sheet = getInventorySheet();
+  const lastRow = sheet.getLastRow();
+  const configs = new Map();
+  if (lastRow < 2) return configs;
+
+  const values = sheet
+    .getRange(2, 1, lastRow - 1, SHEET_CONFIG.INVENTORY.CONVERSION_FACTOR_COL)
+    .getValues();
+
+  for (const row of values) {
+    const name = String(row[SHEET_CONFIG.INVENTORY.PRODUCT_COL - 1] == null
+      ? ''
+      : row[SHEET_CONFIG.INVENTORY.PRODUCT_COL - 1]).trim();
+    if (!name) continue;
+
+    const key = normalizeProductName(name);
+    if (!key || configs.has(key)) continue;
+
+    configs.set(key, {
+      product: name,
+      inventoryUnit: String(row[SHEET_CONFIG.INVENTORY.UNIT_COL - 1] == null
+        ? ''
+        : row[SHEET_CONFIG.INVENTORY.UNIT_COL - 1]).trim(),
+      purchasingUnit: String(row[SHEET_CONFIG.INVENTORY.PURCHASING_UNIT_COL - 1] == null
+        ? ''
+        : row[SHEET_CONFIG.INVENTORY.PURCHASING_UNIT_COL - 1]).trim(),
+      conversionFactor: row[SHEET_CONFIG.INVENTORY.CONVERSION_FACTOR_COL - 1]
+    });
+  }
+
+  return configs;
 }
 
 function getUserProductList({ forceRefresh = false, sheet } = {}) {
@@ -120,7 +176,11 @@ function appendInventoryRows(rows) {
 }
 
 function updateInventoryStock(items) {
-  const matched = items.filter(item => item.status === 'matched' || item.status === 'added');
+  // Only items whose quantity/unit interpretation passed validation may update
+  // stock. Ambiguous or unconfigured quantities are skipped (fail safe).
+  const matched = items.filter(item =>
+    (item.status === 'matched' || item.status === 'added') && isQuantityEligible(item)
+  );
   if (!matched.length) return;
 
   const sheet = getInventorySheet();
@@ -145,9 +205,8 @@ function updateInventoryStock(items) {
       continue;
     }
 
-    // Quantity conversion is being rebuilt per docs/requirements/quantity-and-unit-handling.md.
-    // For now, apply the extracted receipt quantity directly (no multiplier/conversion).
-    const quantity = Number(item.quantity) || 0;
+    const quantity = Number(item.effectiveQuantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) continue;
     additionsByIndex.set(index, (additionsByIndex.get(index) || 0) + quantity);
   }
 
@@ -186,24 +245,44 @@ function learnAliases(items) {
   if (pairs.length) appendProductAliases(pairs);
 }
 
+function ensureSheetHeaders(sheet, headers) {
+  const existing = sheet.getLastRow() >= 1
+    ? sheet.getRange(1, 1, 1, headers.length).getValues()[0]
+    : [];
+  const upToDate = headers.every((header, index) =>
+    String(existing[index] == null ? '' : existing[index]).trim() === header
+  );
+  if (!upToDate) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+}
+
 function appendScanLog(items) {
   if (!items.length) return;
 
   const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  const headers = SHEET_CONFIG.SCAN_LOG.HEADERS;
   let sheet = spreadsheet.getSheetByName(SHEET_CONFIG.SCAN_LOG.NAME);
   if (!sheet) {
     sheet = spreadsheet.insertSheet(SHEET_CONFIG.SCAN_LOG.NAME);
-    sheet.appendRow(SHEET_CONFIG.SCAN_LOG.HEADERS);
+    sheet.appendRow(headers);
+  } else {
+    ensureSheetHeaders(sheet, headers);
   }
 
   const rows = items.map(item => [
     new Date(),
     item.productName,
-    item.quantity,
-    item.unit,
-    item.resolvedProduct,
-    Math.round(item.confidence * 100) / 100,
-    item.status
+    item.quantity == null ? '' : item.quantity,
+    item.unit || '',
+    item.resolvedProduct || '',
+    Math.round((Number(item.confidence) || 0) * 100) / 100,
+    item.status,
+    item.quantityText || '',
+    item.descriptionText || '',
+    item.inventoryUnit || '',
+    item.purchasingUnit || '',
+    item.appliedConversionFactor == null ? '' : item.appliedConversionFactor,
+    item.effectiveQuantity == null ? '' : item.effectiveQuantity,
+    item.quantityStatus || ''
   ]);
 
   sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
